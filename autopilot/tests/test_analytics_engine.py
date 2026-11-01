@@ -97,6 +97,27 @@ def test_sync_job_mock_provider(tmp_path):
     assert snap_art.exists()
 
 
+def test_sync_job_survives_video_performance_persist_failure(tmp_path, monkeypatch):
+    """A failure while recording VideoPerformance must warn, not crash the sync."""
+    db_path = tmp_path / "test_perf_fail.db"
+    db = DBManager(db_path)
+    db.init_schema()
+    cfg = Config(artifacts_dir=tmp_path, db_path=db_path)
+    cfg.analytics_default_provider = "mock"
+    engine = AnalyticsEngine(config=cfg, db=db)
+    job_id = "job-perf-fail"
+    db.create_job(job_id, topic="Video Performance Failure")
+
+    def _raise(_perf):
+        raise RuntimeError("record_video_performance exploded")
+
+    monkeypatch.setattr(db, "record_video_performance", _raise)
+
+    res = engine.sync_job(job_id, dry_run=False, window="24h")
+    assert res["status"] == "success"
+    assert res["snapshot_id"] is not None
+
+
 def test_sync_all_batch_and_report(tmp_path):
     db_path = tmp_path / "test_batch.db"
     db = DBManager(db_path)

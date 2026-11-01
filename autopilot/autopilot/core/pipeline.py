@@ -753,7 +753,7 @@ class PipelineOrchestrator:
                             ass_file.write_text(trans_res.ass_content, encoding="utf-8")
                             self.db.record_artifact(job_id, str(ass_file), "subtitles_ass")
                     except Exception as t_err:
-                        logger.error("transcription_stage_failed", details={"error": str(t_err)})
+                        logger.error("transcription_stage_failed", str(t_err), details={"error": str(t_err)})
                         self.db.update_job_status(job_id, WorkflowState.FAILED_TTS.value)
                         self.db.record_error(job_id, "VOICE", "asr_failed", str(t_err))
                         raise PipelineError(

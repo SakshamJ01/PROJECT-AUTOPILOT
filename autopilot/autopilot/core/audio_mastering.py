@@ -148,7 +148,7 @@ class AudioMasteringEngine:
                             samp = frames[i:i+bytes_per_sample]
                             stereo_frames.extend(samp)
                             stereo_frames.extend(samp)
-                        out_wf.writeframes(bytes_per_sample * (len(stereo_frames) // (bytes_per_sample * 2)))
+                        out_wf.writeframes(bytes(stereo_frames))
                     else:
                         out_wf.writeframes(frames)
 

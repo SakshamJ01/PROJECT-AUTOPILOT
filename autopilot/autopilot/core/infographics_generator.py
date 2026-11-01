@@ -269,15 +269,21 @@ class InfographicsAssetProvider(AssetProvider):
     def select(self, candidates: List[AssetCandidate], criteria: Optional[dict] = None) -> AssetSelection:
         """Select generated infographic candidate."""
         if not candidates:
-            return AssetSelection(candidate_id="none", selected=False, reason="No infographic candidate available")
+            return AssetSelection(
+                selection_id="sel-none",
+                selected_candidates=[],
+                selected_id=None,
+                status="rejected",
+                reason="No infographic candidate available",
+            )
         c = candidates[0]
         return AssetSelection(
-            candidate_id=c.candidate_id,
-            selected=True,
+            selection_id=f"sel-{c.candidate_id}",
+            selected_candidates=candidates,
+            selected_id=c.candidate_id,
+            status="selected",
             reason=f"Selected generated infographic card: {c.candidate_id}",
             score=1.0,
-            license=c.license,
-            provenance=c.provenance,
         )
 
     def download(self, candidate: AssetCandidate, out_path: str, **kwargs) -> str:

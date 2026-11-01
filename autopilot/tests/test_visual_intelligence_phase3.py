@@ -122,6 +122,17 @@ def test_infographics_generator_and_provider(temp_dir):
     assert cand.license.rights_status == "VERIFIED"
     assert cand.license.commercial_use is True
 
+    selection = prov.select(cands)
+    assert selection.selection_id == f"sel-{cand.candidate_id}"
+    assert selection.selected_id == cand.candidate_id
+    assert selection.status == "selected"
+    assert selection.selected_candidates == cands
+
+    empty = prov.select([])
+    assert empty.selection_id == "sel-none"
+    assert empty.selected_id is None
+    assert empty.status == "rejected"
+
 
 # ---------------------------------------------------------------------------
 # 2. Hard Quality & Rights Gates

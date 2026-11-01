@@ -820,6 +820,14 @@ def test_events_tail(client):
     assert "occurred_at" in res["events"][0]
 
 
+def test_events_tail_since_event_id(client):
+    full = client.call("events.tail", {"limit": 50})["result"]["events"]
+    assert len(full) >= 2
+    boundary = full[-1]["event_id"]
+    res = client.call("events.tail", {"limit": 50, "since_event_id": boundary})["result"]
+    assert all(e["event_id"] > boundary for e in res["events"])
+
+
 def test_logs_tail_merges_events_and_errors(client):
     res = client.call("logs.tail", {"limit": 50})["result"]
     entries = res["entries"]

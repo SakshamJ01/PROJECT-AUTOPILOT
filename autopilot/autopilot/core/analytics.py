@@ -257,7 +257,7 @@ class AnalyticsEngine:
             self.db.record_video_performance(v_perf)
         except Exception as perf_err:
             # P1-03 fix: don't silently swallow — warn so data loss is visible.
-            logger.warning("video_performance_record_failed", error=str(perf_err))
+            logger.warning("video_performance_record_failed", details={"error": str(perf_err)})
 
         # 6. Save artifact
         try:

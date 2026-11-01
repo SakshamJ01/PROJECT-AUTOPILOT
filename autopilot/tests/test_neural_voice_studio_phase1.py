@@ -171,6 +171,33 @@ def test_audio_mastering_produces_44100_stereo(tmp_path):
         assert out_wf.getnchannels() == 2
 
 
+def test_audio_mastering_fallback_duplicates_mono_to_stereo(tmp_path, monkeypatch):
+    """When ffmpeg is unavailable, the WAV fallback must write real stereo frames."""
+    from autopilot.core import audio_mastering
+
+    mono_in = tmp_path / "mono_fallback.wav"
+    with wave.open(str(mono_in), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(44100)
+        wf.writeframes(b"\x01\x00" * 441)
+
+    def _no_ffmpeg(*_args, **_kwargs):
+        raise OSError("ffmpeg unavailable")
+
+    monkeypatch.setattr(audio_mastering.subprocess, "run", _no_ffmpeg)
+
+    mastered_out = tmp_path / "mastered_fallback.wav"
+    result = AudioMasteringEngine().master_audio(mono_in, mastered_out)
+
+    assert result.success is True
+    with wave.open(str(mastered_out), "rb") as out_wf:
+        assert out_wf.getnchannels() == 2
+        assert out_wf.getsampwidth() == 2
+        assert out_wf.getnframes() == 441
+        assert len(out_wf.readframes(out_wf.getnframes())) == 441 * 4
+
+
 # ---------------------------------------------------------------------------
 # 4. Faster-Whisper Truth Pass & Pronunciation QA Tests
 # ---------------------------------------------------------------------------

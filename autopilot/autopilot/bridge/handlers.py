@@ -601,7 +601,7 @@ class BridgeHandlers:
         limit = self._int_param(params, "limit", default=100, minimum=1, maximum=1000)
         since = params.get("since_event_id")
         if since is not None:
-            since = self._int_param(params, "since_event_id", default=0, minimum=0)
+            since = self._int_param(params, "since_event_id", default=0, minimum=0, maximum=2**63 - 1)
         events = self.db.list_recent_events(
             limit=limit,
             job_id=params.get("job_id"),
