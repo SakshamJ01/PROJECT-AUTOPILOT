@@ -30,6 +30,24 @@ const PAGES: Array<{ id: Page; label: string }> = [
   { id: "system", label: "System & Logs" },
 ];
 
+const PAGE_ICONS: Record<Page, string> = {
+  dashboard: "⚡",
+  queue: "📋",
+  production: "🎬",
+  autopilot: "🚀",
+  scheduler: "📅",
+  publishing: "📤",
+  analytics: "📊",
+  strategy: "🎯",
+  settings: "⚙️",
+  system: "💻",
+  general: "⚙️",
+  autonomy: "🤖",
+  publishing_safety: "🔒",
+  providers: "🔌",
+  storage: "💾",
+};
+
 // Settings sections have no dedicated screen of their own; the Settings screen
 // stays mounted while a section is selected.
 const SETTINGS_SECTIONS: ReadonlySet<Page> = new Set<Page>([
@@ -73,31 +91,39 @@ export default function App() {
   return (
     <div className="app">
       <header className="app-header">
-        <div className="brand">Autopilot Desktop</div>
+        <div className="brand">
+          <span className="brand-icon" aria-hidden="true">⚡</span>
+          <span className="brand-text">Autopilot Desktop</span>
+          <span className="brand-badge-pro" aria-hidden="true">STUDIO PRO</span>
+        </div>
         <nav className="nav">
           {PAGES.map((p) => (
             <button
               key={p.id}
               className={page === p.id ? "nav-item active" : "nav-item"}
               onClick={() => setPage(p.id)}
+              aria-label={p.label}
             >
+              <span className="nav-icon" aria-hidden="true">{PAGE_ICONS[p.id]}</span>
               {p.label}
             </button>
           ))}
         </nav>
-        <StatusBadge
-          label={reachable ? "engine online" : "engine offline"}
-          tone={reachable ? "ok" : "bad"}
-        />
-        {/* Autonomy publish status badge — backend-derived display */}
-        <StatusBadge
-          label={
-            autonomyPublishOn
-              ? "AUTONOMOUS PUBLISHING: ON"
-              : "AUTONOMOUS PUBLISHING: OFF"
-          }
-          tone={autonomyPublishOn ? "warn" : "ok"}
-        />
+        <div className="header-status-group">
+          <StatusBadge
+            label={reachable ? "engine online" : "engine offline"}
+            tone={reachable ? "ok" : "bad"}
+          />
+          {/* Autonomy publish status badge — backend-derived display */}
+          <StatusBadge
+            label={
+              autonomyPublishOn
+                ? "AUTONOMOUS PUBLISHING: ON"
+                : "AUTONOMOUS PUBLISHING: OFF"
+            }
+            tone={autonomyPublishOn ? "warn" : "ok"}
+          />
+        </div>
       </header>
       <main className="app-main">
         {!reachable ? (

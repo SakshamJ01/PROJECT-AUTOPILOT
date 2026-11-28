@@ -14,6 +14,19 @@ from autopilot.core.contracts import (
 )
 from autopilot.core.logging import StructuredLogger
 
+# Compatibility shim for newer PyAV (av >= 14) which removed 'metadata_errors'
+try:
+    import av
+    _orig_av_open = getattr(av, "open", None)
+    if _orig_av_open is not None and not getattr(av, "_autopilot_open_patched", False):
+        def _compat_av_open(*args, **kwargs):
+            kwargs.pop("metadata_errors", None)
+            return _orig_av_open(*args, **kwargs)
+        av.open = _compat_av_open
+        av._autopilot_open_patched = True
+except Exception:
+    pass
+
 
 class FasterWhisperEngine:
     """Production transcription engine wrapping CTranslate2-based faster-whisper.

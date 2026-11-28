@@ -198,8 +198,21 @@ class LocalWorker:
                 except Exception:
                     pass
 
+        _last_stage = "QUEUED"
+
         def on_stage_progress(stage: str):
+            nonlocal _last_stage
             self.db.update_queue_stage(queue_id=queue_id, stage=stage, status="running")
+            try:
+                self.db.log_event(
+                    job_id=job_id,
+                    from_state=_last_stage,
+                    to_state=stage,
+                    reason=f"Pipeline stage {stage} in progress",
+                )
+            except Exception:
+                pass
+            _last_stage = stage
             self.db.renew_lease(
                 queue_id=queue_id,
                 worker_id=self.worker_id,
@@ -234,6 +247,15 @@ class LocalWorker:
             )
             # Mark Succeeded
             self.db.complete_queue_item(queue_id)
+            try:
+                self.db.log_event(
+                    job_id=job_id,
+                    from_state=_last_stage,
+                    to_state="COMPLETE",
+                    reason="Pipeline production succeeded",
+                )
+            except Exception:
+                pass
             self.logger.info("job_completed", details={"queue_id": queue_id, "job_id": job_id})
             return {
                 "queue_id": queue_id,

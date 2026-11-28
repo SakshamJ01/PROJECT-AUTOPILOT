@@ -2,6 +2,9 @@
 
 **Autopilot** is a local-first, truthful video generation pipeline that produces research-grounded, vertically-formatted (1080x1920) short-form videos with real providers and hard gates. No mocks, no synthetic claims, no unverified artifacts.
 
+> 🚀 **Official Production Standard Locked:**  
+> All video rendering strictly complies with [PRODUCTION_STANDARD.md](file:///c:/Users/Saksham/Documents/PROJECT-AUTOPILOT/PRODUCTION_STANDARD.md) — enforcing 100% real moving video footage, dynamic audio duration clamping with **zero dead air**, energetic 160 WPM voice cadence, and kinetic ASS subtitles in the platform UI safe zone.
+
 ---
 
 ## What It Actually Does

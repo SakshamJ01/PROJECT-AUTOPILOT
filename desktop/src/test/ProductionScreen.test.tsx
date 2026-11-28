@@ -217,13 +217,13 @@ describe("Production screen", () => {
 
     renderScreen();
 
-    const button = await screen.findByText("Start production");
+    const button = await screen.findByRole("button", { name: /Start Production/i });
     // Empty topic must not fire the mutation.
     fireEvent.click(button);
     await new Promise((r) => setTimeout(r, 50));
     expect(startedWith).toBeNull();
 
-    const topicInput = screen.getByLabelText("Production topic");
+    const topicInput = screen.getByLabelText(/topic/i);
     fireEvent.change(topicInput, { target: { value: "Deep dive into WebAssembly" } });
     fireEvent.click(button);
 
@@ -263,8 +263,8 @@ describe("Production screen", () => {
     });
 
     renderScreen();
-    const button = await screen.findByText("Start production");
-    fireEvent.change(screen.getByLabelText("Production topic"), {
+    const button = await screen.findByRole("button", { name: /Start Production/i });
+    fireEvent.change(screen.getByLabelText(/topic/i), {
       target: { value: "Deep dive into WebAssembly" },
     });
     fireEvent.click(button);

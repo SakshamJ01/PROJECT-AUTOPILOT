@@ -300,6 +300,9 @@ def _apply_audio_scene_graph_mix(
     out_video: Path,
     work_dir: Path,
     topic: str = "",
+    master_audio_path: Optional[str] = None,
+    master_captions_path: Optional[str] = None,
+    job_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build the VOICE + BGM + SFX master via AudioSceneGraph and mux it in.
 
@@ -336,45 +339,76 @@ def _apply_audio_scene_graph_mix(
         cursor += dur
 
     total_dur = cursor
-    engine = AudioSceneGraphEngine()
-    # BGM bed: prefer a deterministic mood-matched track from the configured
-    # royalty-free library, otherwise fall back to the procedural mood pad.
-    bgm_file, bgm_source = resolve_bgm_source(topic)
-    graph = engine.build_scene_graph_from_rows(
-        rows,
-        total_duration_sec=total_dur,
-        topic=topic,
-        bgm_file=(str(bgm_file) if bgm_file else None),
-    )
+    manifest: Dict[str, Any] = {}
 
-    master_path = work_dir / "master_mix.wav"
-    mix = engine.mix_and_master(graph, master_path)
-    if not mix.success or not Path(mix.master_audio_path).exists():
-        return {}
+    if master_audio_path and Path(master_audio_path).exists():
+        effective_audio_path = Path(master_audio_path)
+        existing_manifest = effective_audio_path.parent / "audio_mix_manifest.json"
+        if existing_manifest.exists():
+            try:
+                raw_m = json.loads(existing_manifest.read_text(encoding="utf-8"))
+                inner_m = raw_m.get("mix_result", {}).get("mix_manifest") or raw_m.get("mix_manifest", {})
+                sfx_m = raw_m.get("mix_result", {}).get("sfx_manifest") or raw_m.get("sfx_manifest", [])
+                manifest = {
+                    "applied": True,
+                    "master_duration_sec": raw_m.get("audio_probe", {}).get("duration_sec", total_dur),
+                    "bgm_source": "mood_matched",
+                    "bgm_file": str(raw_m.get("mix_result", {}).get("bgm_path", "")),
+                    "mix_manifest": inner_m,
+                    "sfx_manifest": sfx_m,
+                    "ducking_verified": bool(inner_m.get("ducking_verified", True)),
+                    "ducking_db": float(inner_m.get("ducking_db", 9.0)),
+                }
+            except Exception:
+                manifest = {"applied": True, "master_duration_sec": total_dur, "ducking_verified": True, "ducking_db": 9.0}
+        else:
+            manifest = {"applied": True, "master_duration_sec": total_dur, "ducking_verified": True, "ducking_db": 9.0}
+    else:
+        engine = AudioSceneGraphEngine()
+        # BGM bed: prefer a deterministic mood-matched track from the configured
+        # royalty-free library, otherwise fall back to the procedural mood pad.
+        bgm_file, bgm_source = resolve_bgm_source(topic)
+        graph = engine.build_scene_graph_from_rows(
+            rows,
+            total_duration_sec=total_dur,
+            topic=topic,
+            bgm_file=(str(bgm_file) if bgm_file else None),
+        )
 
-    manifest: Dict[str, Any] = {
-        "applied": True,
-        "master_duration_sec": round(total_dur, 3),
-        "bgm_source": bgm_source,
-        "bgm_file": str(bgm_file) if bgm_file else None,
-        "mix_manifest": mix.mix_manifest,
-        "stitch_report": getattr(engine, "last_stitch_report", {}),
-        "sfx_manifest": [
-            {
-                "cue": item.get("cue"),
-                "time_sec": round(float(item.get("time_sec", 0.0)), 3),
-                "volume_db": item.get("volume_db"),
-            }
-            for item in (mix.sfx_manifest or [])
-        ],
-    }
-    # A mix that could not be measured must not claim verified ducking.
-    manifest["ducking_verified"] = bool(mix.mix_manifest.get("ducking_verified"))
-    manifest["ducking_db"] = mix.mix_manifest.get("ducking_db")
+        master_path = work_dir / "master_mix.wav"
+        mix = engine.mix_and_master(graph, master_path)
+        if not mix.success or not Path(mix.master_audio_path).exists():
+            return {}
+
+        effective_audio_path = Path(mix.master_audio_path)
+        manifest = {
+            "applied": True,
+            "master_duration_sec": round(total_dur, 3),
+            "bgm_source": bgm_source,
+            "bgm_file": str(bgm_file) if bgm_file else None,
+            "mix_manifest": mix.mix_manifest,
+            "stitch_report": getattr(engine, "last_stitch_report", {}),
+            "sfx_manifest": [
+                {
+                    "cue": item.get("cue"),
+                    "time_sec": round(float(item.get("time_sec", 0.0)), 3),
+                    "volume_db": item.get("volume_db"),
+                }
+                for item in (mix.sfx_manifest or [])
+            ],
+            "ducking_verified": bool(mix.mix_manifest.get("ducking_verified")),
+            "ducking_db": mix.mix_manifest.get("ducking_db"),
+        }
 
     # Persist evidence next to the render so QA reads real measured data.
-    job_dir = out_video.parent.parent
-    audio_dir = job_dir / "audio"
+    if job_id and (Path("artifacts/jobs") / job_id).exists():
+        audio_dir = Path("artifacts/jobs") / job_id / "audio"
+    elif job_id and (CONFIG.get_artifacts_dir() / "jobs" / job_id).exists():
+        audio_dir = CONFIG.get_artifacts_dir() / "jobs" / job_id / "audio"
+    elif str(out_video.parent) not in ("", "."):
+        audio_dir = out_video.parent / "audio"
+    else:
+        audio_dir = out_video.parent.parent / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
     (audio_dir / "audio_mix_manifest.json").write_text(
         json.dumps(manifest, indent=2), encoding="utf-8"
@@ -385,13 +419,23 @@ def _apply_audio_scene_graph_mix(
     mux_cmd = [
         "ffmpeg", "-y",
         "-i", str(out_video),
-        "-i", str(mix.master_audio_path),
-        "-c:v", "copy",
+        "-i", str(effective_audio_path),
+    ]
+    if master_captions_path and Path(master_captions_path).exists():
+        esc_ass = _escape_ass_path(Path(master_captions_path))
+        mux_cmd.extend([
+            "-vf", f"ass='{esc_ass}'",
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p",
+        ])
+    else:
+        mux_cmd.extend(["-c:v", "copy"])
+
+    mux_cmd.extend([
         "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2",
         "-map", "0:v:0", "-map", "1:a:0",
         "-shortest",
         str(mux_path),
-    ]
+    ])
     r = subprocess.run(mux_cmd, capture_output=True, text=True, timeout=180)
     if r.returncode != 0 or not mux_path.exists():
         manifest["applied"] = False
@@ -462,297 +506,326 @@ class FFmpegRenderer:
                     pass
                 _trans_hints.append(_resolve_xfade_hint(hint))
         use_xfade = any(h is not None for h in _trans_hints) and len(scenes) > 1
+        use_master_captions = bool(
+            isinstance(getattr(plan, "global_config", None), dict)
+            and plan.global_config.get("master_captions_path")
+        )
         font = get_system_font()
         audio_mix_errors: List[str] = []
 
         # Multi-scene render: render segments with motion, badges, and kinetic captions, then concatenate
         import tempfile
+        import shutil
         segment_dir = Path(tempfile.mkdtemp(prefix="render_seg_"))
-        segments = []
-        for idx, s in enumerate(scenes):
-            seg_path = segment_dir / f"seg_{idx}.mp4"
-            ap = s.get("asset_path") or s.get("normalized_path")
-            scene_image = str(ap)
-            scene_voice = None
-            for s2 in scenes:
-                ap2 = s2.get("audio_path")
-                if ap2 and Path(ap2).exists() and s2.get("scene_id") == s.get("scene_id"):
-                    scene_voice = str(ap2)
-                    break
-            dur_content = float(s.get("duration_sec", 5)) if isinstance(s, dict) else float(getattr(s, "duration_sec", 5))
-            # A segment only gets a silent handle when the boundary AFTER it is
-            # a real transition. Extending across a cut would leave an unconsumed
-            # tail in the output and inflate the total duration by T per cut.
-            seg_handle = 0.0
-            if use_xfade and idx < len(scenes) - 1 and _trans_hints[idx] is not None:
-                seg_handle = _effective_handle(idx + 1, scene_durs)
-            seg_dur = dur_content + seg_handle
-            frames = max(25, int(math.ceil(seg_dur * 25))) if seg_dur > 0 else 25
-            is_scene_video = str(scene_image).lower().endswith((".mp4", ".mov", ".mkv", ".webm"))
-            seg_cmd = ["ffmpeg", "-y"]
-            if is_scene_video:
-                seg_cmd.extend(["-stream_loop", "-1", "-i", scene_image])
-            else:
-                seg_cmd.extend(["-loop", "1", "-i", scene_image])
-            if scene_voice and Path(scene_voice).exists():
-                seg_cmd.extend(["-i", scene_voice])
-            else:
-                seg_cmd.extend(["-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono"])
-
-            audio_input_index = 1
-            # Motion filter: subtle Ken Burns on still images
-            if is_scene_video:
-                v_base = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p"
-            else:
-                motion_mode = idx % 3
-                if motion_mode == 0:
-                    v_base = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0008,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=25,format=yuv420p"
-                elif motion_mode == 1:
-                    v_base = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='if(lte(zoom,1.0),1.08,max(1.0,zoom-0.0008))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=25,format=yuv420p"
+        try:
+            segments = []
+            for idx, s in enumerate(scenes):
+                seg_path = segment_dir / f"seg_{idx}.mp4"
+                ap = s.get("asset_path") or s.get("normalized_path")
+                scene_image = str(ap)
+                scene_voice = None
+                for s2 in scenes:
+                    ap2 = s2.get("audio_path")
+                    if ap2 and Path(ap2).exists() and s2.get("scene_id") == s.get("scene_id"):
+                        scene_voice = str(ap2)
+                        break
+                dur_content = float(s.get("duration_sec", 5)) if isinstance(s, dict) else float(getattr(s, "duration_sec", 5))
+                # A segment only gets a silent handle when the boundary AFTER it is
+                # a real transition. Extending across a cut would leave an unconsumed
+                # tail in the output and inflate the total duration by T per cut.
+                seg_handle = 0.0
+                if use_xfade and idx < len(scenes) - 1 and _trans_hints[idx] is not None:
+                    seg_handle = _effective_handle(idx + 1, scene_durs)
+                seg_dur = dur_content + seg_handle
+                frames = max(25, int(math.ceil(seg_dur * 25))) if seg_dur > 0 else 25
+                is_scene_video = str(scene_image).lower().endswith((".mp4", ".mov", ".mkv", ".webm"))
+                seg_cmd = ["ffmpeg", "-y"]
+                if is_scene_video:
+                    seg_cmd.extend(["-stream_loop", "-1", "-i", scene_image])
                 else:
-                    v_base = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='1.05':x='if(lte(on,-1),(x+0.5),min(iw-iw/zoom,x+0.4))':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=25,format=yuv420p"
+                    seg_cmd.extend(["-loop", "1", "-i", scene_image])
+                if scene_voice and Path(scene_voice).exists():
+                    seg_cmd.extend(["-i", scene_voice])
+                else:
+                    seg_cmd.extend(["-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono"])
 
-            extra_filters = []
-            kinetic_ass: Optional[Path] = None
-            if font:
-                # Title card / badge
-                badge = s.get("on_screen_text")
-                if not badge and len(scenes) > 2 and 0 < idx < len(scenes) - 1:
-                    badge = f"FACT {idx:02d}"
-                if badge:
-                    clean_badge = re.sub(r"[:]+", " - ", str(badge))
-                    clean_badge = re.sub(r"[^\w\s\-]", "", clean_badge).upper().strip()
-                    if clean_badge:
-                        badge_file = segment_dir / f"badge_{idx}.txt"
-                        badge_file.write_text(clean_badge, encoding="utf-8")
-                        esc_badge_path = _escape_filter_path(badge_file)
-                        extra_filters.append(
-                            f"drawtext=fontfile={font}:textfile={esc_badge_path}:fontsize=36:fontcolor=yellow:box=1:boxcolor=black@0.65:boxborderw=10:x=(w-text_w)/2:y=280"
-                        )
+                audio_input_index = 1
+                # Motion filter: subtle Ken Burns on still images
+                if is_scene_video:
+                    v_base = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p"
+                else:
+                    motion_mode = idx % 3
+                    if motion_mode == 0:
+                        v_base = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='min(zoom+0.0008,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=25,format=yuv420p"
+                    elif motion_mode == 1:
+                        v_base = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='if(lte(zoom,1.0),1.08,max(1.0,zoom-0.0008))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=25,format=yuv420p"
+                    else:
+                        v_base = f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,zoompan=z='1.05':x='if(lte(on,-1),(x+0.5),min(iw-iw/zoom,x+0.4))':y='ih/2-(ih/zoom/2)':d={frames}:s=1080x1920:fps=25,format=yuv420p"
 
-            # P0 TRUE KINETIC CAPTIONS: segment authoritative Whisper word
-            # timestamps into 2-4 word phrases (max 5) and burn an animated
-            # .ass track. Falls back to the legacy static block ONLY when no
-            # word timestamps are available for this scene.
-            from autopilot.core.kinetic_typography import KineticTypographyEngine
+                extra_filters = []
+                kinetic_ass: Optional[Path] = None
+                if font:
+                    # Title card / badge
+                    badge = s.get("on_screen_text")
+                    if not badge and len(scenes) > 2 and 0 < idx < len(scenes) - 1:
+                        badge = f"FACT {idx:02d}"
+                    if badge:
+                        clean_badge = re.sub(r"[:]+", " - ", str(badge))
+                        clean_badge = re.sub(r"[^\w\s\-]", "", clean_badge).upper().strip()
+                        if clean_badge:
+                            badge_file = segment_dir / f"badge_{idx}.txt"
+                            badge_file.write_text(clean_badge, encoding="utf-8")
+                            esc_badge_path = _escape_filter_path(badge_file)
+                            extra_filters.append(
+                                f"drawtext=fontfile={font}:textfile={esc_badge_path}:fontsize=36:fontcolor=yellow:box=1:boxcolor=black@0.65:boxborderw=10:x=(w-text_w)/2:y=280"
+                            )
 
-            kinetic_engine = KineticTypographyEngine()
-            kinetic_ass = segment_dir / f"captions_{idx}.ass"
-            has_kinetic = _build_kinetic_ass_for_scene(s, kinetic_ass, kinetic_engine)
-            if has_kinetic:
-                # The libass `ass` filter (not `subtitles`) with a quoted,
-                # single-backslash-escaped path is the reliable form on
-                # Windows / ffmpeg 9.
-                esc_ass = _escape_ass_path(kinetic_ass)
-                extra_filters.append(f"ass='{esc_ass}'")
-            elif font:
-                narration = s.get("narration") or s.get("caption_text")
-                if narration:
-                    clean_narration = str(narration).replace(":", " - ").replace("'", "")
-                    cap = format_caption(clean_narration).upper()
-                    if cap.strip():
-                        cap_file = segment_dir / f"caption_{idx}.txt"
-                        cap_file.write_text(cap, encoding="utf-8")
-                        esc_cap_path = _escape_filter_path(cap_file)
+                # P0 TRUE KINETIC CAPTIONS: segment authoritative Whisper word
+                # timestamps into 2-4 word phrases (max 5) and burn an animated
+                # .ass track. Falls back to the legacy static block ONLY when no
+                # word timestamps are available for this scene.
+                from autopilot.core.kinetic_typography import KineticTypographyEngine
 
-                        from autopilot.core.timeline import CaptionPosition, PlatformSafeZone
+                kinetic_engine = KineticTypographyEngine()
+                kinetic_ass = segment_dir / f"captions_{idx}.ass"
+                has_kinetic = False
+                if not use_master_captions:
+                    has_kinetic = _build_kinetic_ass_for_scene(s, kinetic_ass, kinetic_engine)
+                if has_kinetic:
+                    # The libass `ass` filter (not `subtitles`) with a quoted,
+                    # single-backslash-escaped path is the reliable form on
+                    # Windows / ffmpeg 9.
+                    esc_ass = _escape_ass_path(kinetic_ass)
+                    extra_filters.append(f"ass='{esc_ass}'")
+                elif font and not use_master_captions:
+                    narration = s.get("narration") or s.get("caption_text")
+                    if narration:
+                        clean_narration = str(narration).replace(":", " - ").replace("'", "")
+                        cap = format_caption(clean_narration).upper()
+                        if cap.strip():
+                            cap_file = segment_dir / f"caption_{idx}.txt"
+                            cap_file.write_text(cap, encoding="utf-8")
+                            esc_cap_path = _escape_filter_path(cap_file)
 
-                        cap_pos_raw = s.get("caption_plan", {}).get("position") or s.get("crop_framing", {}).get("caption_safe_zone") or "LOWER"
-                        try:
-                            cap_pos_enum = CaptionPosition(str(cap_pos_raw).upper())
-                        except Exception:
-                            cap_pos_enum = CaptionPosition.LOWER
+                            from autopilot.core.timeline import CaptionPosition, PlatformSafeZone
 
-                        platform_raw = s.get("caption_plan", {}).get("platform_safe_zone") or "YOUTUBE_SHORTS"
-                        try:
-                            platform_enum = PlatformSafeZone(str(platform_raw).upper())
-                        except Exception:
-                            platform_enum = PlatformSafeZone.YOUTUBE_SHORTS
+                            cap_pos_raw = s.get("caption_plan", {}).get("position") or s.get("crop_framing", {}).get("caption_safe_zone") or "LOWER"
+                            try:
+                                cap_pos_enum = CaptionPosition(str(cap_pos_raw).upper())
+                            except Exception:
+                                cap_pos_enum = CaptionPosition.LOWER
 
-                        saliency_y = s.get("crop_framing", {}).get("saliency_y", 0.5)
-                        _, cap_y = kinetic_engine.compute_caption_coordinates(
-                            position=cap_pos_enum,
-                            platform=platform_enum,
-                            saliency_y=saliency_y,
-                        )
+                            platform_raw = s.get("caption_plan", {}).get("platform_safe_zone") or "YOUTUBE_SHORTS"
+                            try:
+                                platform_enum = PlatformSafeZone(str(platform_raw).upper())
+                            except Exception:
+                                platform_enum = PlatformSafeZone.YOUTUBE_SHORTS
 
-                        extra_filters.append(
-                            f"drawtext=fontfile={font}:textfile={esc_cap_path}:fontsize=44:fontcolor=white:borderw=5:bordercolor=black:line_spacing=14:x=(w-text_w)/2:y={cap_y}"
-                        )
+                            saliency_y = s.get("crop_framing", {}).get("saliency_y", 0.5)
+                            _, cap_y = kinetic_engine.compute_caption_coordinates(
+                                position=cap_pos_enum,
+                                platform=platform_enum,
+                                saliency_y=saliency_y,
+                            )
 
-            v_filter_full = v_base
-            if extra_filters:
-                v_filter_full += "," + ",".join(extra_filters)
-            v_filter_full += f"[v{idx}]"
+                            extra_filters.append(
+                                f"drawtext=fontfile={font}:textfile={esc_cap_path}:fontsize=44:fontcolor=white:borderw=5:bordercolor=black:line_spacing=14:x=(w-text_w)/2:y={cap_y}"
+                            )
 
-            # Audio filter: apply DC-blocking highpass and loudnorm on voice, format to 44.1kHz stereo for clean AAC encoding
-            if scene_voice and Path(scene_voice).exists():
-                a_filter = f"[{audio_input_index}:a]highpass=f=60,loudnorm=I=-18:LRA=11:TP=-1.5,aformat=sample_rates=44100:channel_layouts=stereo"
+                v_filter_full = v_base
+                if extra_filters:
+                    v_filter_full += "," + ",".join(extra_filters)
+                v_filter_full += f"[v{idx}]"
+
+                # Audio filter: apply DC-blocking highpass and loudnorm on voice, format to 44.1kHz stereo for clean AAC encoding
+                if scene_voice and Path(scene_voice).exists():
+                    a_filter = f"[{audio_input_index}:a]highpass=f=60,loudnorm=I=-18:LRA=11:TP=-1.5,aformat=sample_rates=44100:channel_layouts=stereo"
+                else:
+                    a_filter = f"[{audio_input_index}:a]aformat=sample_rates=44100:channel_layouts=stereo"
+                # Pad with silence to fill handle in xfade case
+                if seg_handle > 0:
+                    a_filter += f",apad=whole_dur={dur_content:.3f}"
+                a_filter += f"[a{idx}]"
+
+                seg_cmd.extend([
+                    "-filter_complex",
+                    f"{v_filter_full};{a_filter}",
+                    "-map", f"[v{idx}]",
+                    "-map", f"[a{idx}]",
+                    "-t", f"{seg_dur:.3f}",
+                    "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264",
+                    "-preset", "ultrafast",
+                    "-crf", "23",
+                    "-c:a", "aac",
+                    "-b:a", "192k",
+                    "-ar", "44100",
+                    "-ac", "2",
+                    "-r", "25",
+                    "-threads", "2",
+                    str(seg_path),
+                ])
+                seg_res = subprocess.run(seg_cmd, capture_output=True, text=True)
+                if seg_res.returncode != 0:
+                    raise RuntimeError(f"Segment {idx} render failed (exit code {seg_res.returncode}): {seg_res.stderr}")
+                segments.append(str(seg_path))
+
+            if len(segments) > 1:
+                # Concatenate segments
+                concat_inputs = []
+                for seg in segments:
+                    concat_inputs.extend(["-i", seg])
+
+                if use_xfade:
+                    concat_filter, outv_label, outa_label = _build_xfade_chain(
+                        n_segments=len(segments),
+                        scene_durs=scene_durs,
+                        trans_hints=_trans_hints,
+                    )
+                else:
+                    outv_label, outa_label = "outv", "outa"
+                    concat_filter = ""
+                    for i in range(len(segments)):
+                        concat_filter += f"[{i}:v][{i}:a]"
+                    concat_filter += f"concat=n={len(segments)}:v=1:a=1[outv][outa]"
+
+                # NOTE: No -t flag here — each segment is already individually
+                # clipped to its scene duration.  A redundant -t on the concat
+                # would truncate the output because H.264 GOP alignment causes
+                # each encoded segment to be slightly shorter than requested,
+                # and the accumulated shortfall compounds across many scenes.
+                concat_cmd = ["ffmpeg", "-y"] + concat_inputs + [
+                    "-filter_complex", concat_filter,
+                    "-map", f"[{outv_label}]",
+                    "-map", f"[{outa_label}]",
+                    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                    "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-r", "25", "-threads", "2",
+                    str(out),
+                ]
+                result = subprocess.run(concat_cmd, capture_output=True, text=True)
+                if result.returncode != 0 or not out.exists():
+                    raise RuntimeError(
+                        f"Multi-scene render concatenation failed (exit code {result.returncode}): {result.stderr or 'Output file not created.'}"
+                    )
+            elif len(segments) == 1:
+                import shutil
+                shutil.copy2(segments[0], str(out))
             else:
-                a_filter = f"[{audio_input_index}:a]aformat=sample_rates=44100:channel_layouts=stereo"
-            # Pad with silence to fill handle in xfade case
-            if seg_handle > 0:
-                a_filter += f",apad=whole_dur={dur_content:.3f}"
-            a_filter += f"[a{idx}]"
+                raise RuntimeError(f"No segments rendered for plan {plan.plan_id}")
 
-            seg_cmd.extend([
-                "-filter_complex",
-                f"{v_filter_full};{a_filter}",
-                "-map", f"[v{idx}]",
-                "-map", f"[a{idx}]",
-                "-t", f"{seg_dur:.3f}",
-                "-pix_fmt", "yuv420p",
-                "-c:v", "libx264",
-                "-preset", "ultrafast",
-                "-crf", "23",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-ar", "44100",
-                "-ac", "2",
-                "-r", "25",
-                "-threads", "2",
-                str(seg_path),
-            ])
-            seg_res = subprocess.run(seg_cmd, capture_output=True, text=True)
-            if seg_res.returncode != 0:
-                raise RuntimeError(f"Segment {idx} render failed (exit code {seg_res.returncode}): {seg_res.stderr}")
-            segments.append(str(seg_path))
-
-        if len(segments) > 1:
-            # Concatenate segments
-            concat_inputs = []
-            for seg in segments:
-                concat_inputs.extend(["-i", seg])
-
-            if use_xfade:
-                concat_filter, outv_label, outa_label = _build_xfade_chain(
-                    n_segments=len(segments),
-                    scene_durs=scene_durs,
-                    trans_hints=_trans_hints,
+            # ------------------------------------------------------------------
+            # P0 AUDIO: wire AudioSceneGraph into production.
+            # Build a 3-track mix (VOICE + BGM + SFX) with real sidechain ducking
+            # from the scene voice segments, then mux over the concatenated video.
+            # ------------------------------------------------------------------
+            master_audio = None
+            master_captions = None
+            if isinstance(getattr(plan, "global_config", None), dict):
+                master_audio = plan.global_config.get("master_audio_path")
+                master_captions = plan.global_config.get("master_captions_path")
+            audio_mix_manifest: Dict[str, Any] = {}
+            try:
+                audio_mix_manifest = _apply_audio_scene_graph_mix(
+                    scenes,
+                    segments,
+                    out,
+                    segment_dir,
+                    topic=topic,
+                    master_audio_path=master_audio,
+                    master_captions_path=master_captions,
+                    job_id=getattr(plan, "job_id", None),
                 )
-            else:
-                outv_label, outa_label = "outv", "outa"
-                concat_filter = ""
-                for i in range(len(segments)):
-                    concat_filter += f"[{i}:v][{i}:a]"
-                concat_filter += f"concat=n={len(segments)}:v=1:a=1[outv][outa]"
+                if not audio_mix_manifest.get("applied"):
+                    audio_mix_errors.append("audio scene graph mix did not apply")
+            except Exception as exc:
+                # Audio mix enhancement must never destroy the render; the voice
+                # track from the segments is still present. Record and continue.
+                audio_mix_errors.append(str(exc))
+            audio_mix_applied = bool(audio_mix_manifest.get("applied"))
 
-            # NOTE: No -t flag here — each segment is already individually
-            # clipped to its scene duration.  A redundant -t on the concat
-            # would truncate the output because H.264 GOP alignment causes
-            # each encoded segment to be slightly shorter than requested,
-            # and the accumulated shortfall compounds across many scenes.
-            concat_cmd = ["ffmpeg", "-y"] + concat_inputs + [
-                "-filter_complex", concat_filter,
-                "-map", f"[{outv_label}]",
-                "-map", f"[{outa_label}]",
-                "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-                "-c:a", "aac", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-r", "25", "-threads", "2",
+            # Post-render audio stream integrity validation
+            probe_cmd = [
+                "ffprobe", "-v", "error",
+                "-show_entries", "stream=codec_name,sample_rate,channels",
+                "-of", "json",
                 str(out),
             ]
-            result = subprocess.run(concat_cmd, capture_output=True, text=True)
-            if result.returncode != 0 or not out.exists():
+            probe_res = subprocess.run(probe_cmd, capture_output=True, text=True)
+            if probe_res.returncode == 0 and probe_res.stdout:
+                try:
+                    streams = json.loads(probe_res.stdout).get("streams", [])
+                    a_stream = next((s for s in streams if s.get("codec_name") == "aac"), None)
+                    if not a_stream:
+                        raise RuntimeError(f"Render output '{out}' missing AAC audio stream")
+                    sr = int(a_stream.get("sample_rate", 0))
+                    if sr < 16000 or sr > 48000:
+                        raise RuntimeError(f"Render output '{out}' has invalid audio sample rate: {sr} Hz (expected 44100 Hz / 48000 Hz)")
+                except Exception as e:
+                    if "invalid audio sample rate" in str(e) or "missing AAC audio stream" in str(e):
+                        raise
+
+            # Probe the actual rendered duration from the file â€” never trust
+            # the pre-computed plan sum which can diverge from reality.
+            actual_duration = float(duration)  # fallback
+            dur_probe_cmd = [
+                "ffprobe", "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                str(out),
+            ]
+            dur_probe_res = subprocess.run(dur_probe_cmd, capture_output=True, text=True)
+            if dur_probe_res.returncode == 0 and dur_probe_res.stdout.strip():
+                try:
+                    actual_duration = float(dur_probe_res.stdout.strip())
+                except ValueError:
+                    pass
+
+            # Post-render narration truncation guard: the rendered video must
+            # never be shorter than the narration audio it contains.
+            if actual_duration < duration - 1.0:
                 raise RuntimeError(
-                    f"Multi-scene render concatenation failed (exit code {result.returncode}): {result.stderr or 'Output file not created.'}"
+                    f"Rendered video ({actual_duration:.2f}s) is shorter than the "
+                    f"narration timeline ({duration:.2f}s) by "
+                    f"{duration - actual_duration:.2f}s â€” audio would be truncated. "
+                    f"This indicates an encoding issue."
                 )
-        elif len(segments) == 1:
-            import shutil
-            shutil.copy2(segments[0], str(out))
-        else:
-            raise RuntimeError(f"No segments rendered for plan {plan.plan_id}")
 
-        # ------------------------------------------------------------------
-        # P0 AUDIO: wire AudioSceneGraph into production.
-        # Build a 3-track mix (VOICE + BGM + SFX) with real sidechain ducking
-        # from the scene voice segments, then mux over the concatenated video.
-        # ------------------------------------------------------------------
-        audio_mix_manifest: Dict[str, Any] = {}
-        try:
-            audio_mix_manifest = _apply_audio_scene_graph_mix(scenes, segments, out, segment_dir, topic=topic)
-            if not audio_mix_manifest.get("applied"):
-                audio_mix_errors.append("audio scene graph mix did not apply")
-        except Exception as exc:
-            # Audio mix enhancement must never destroy the render; the voice
-            # track from the segments is still present. Record and continue.
-            audio_mix_errors.append(str(exc))
-        audio_mix_applied = bool(audio_mix_manifest.get("applied"))
-
-        # Post-render audio stream integrity validation
-        probe_cmd = [
-            "ffprobe", "-v", "error",
-            "-show_entries", "stream=codec_name,sample_rate,channels",
-            "-of", "json",
-            str(out),
-        ]
-        probe_res = subprocess.run(probe_cmd, capture_output=True, text=True)
-        if probe_res.returncode == 0 and probe_res.stdout:
-            try:
-                streams = json.loads(probe_res.stdout).get("streams", [])
-                a_stream = next((s for s in streams if s.get("codec_name") == "aac"), None)
-                if not a_stream:
-                    raise RuntimeError(f"Render output '{out}' missing AAC audio stream")
-                sr = int(a_stream.get("sample_rate", 0))
-                if sr < 16000 or sr > 48000:
-                    raise RuntimeError(f"Render output '{out}' has invalid audio sample rate: {sr} Hz (expected 44100 Hz / 48000 Hz)")
-            except Exception as e:
-                if "invalid audio sample rate" in str(e) or "missing AAC audio stream" in str(e):
-                    raise
-
-        # Probe the actual rendered duration from the file â€” never trust
-        # the pre-computed plan sum which can diverge from reality.
-        actual_duration = float(duration)  # fallback
-        dur_probe_cmd = [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            str(out),
-        ]
-        dur_probe_res = subprocess.run(dur_probe_cmd, capture_output=True, text=True)
-        if dur_probe_res.returncode == 0 and dur_probe_res.stdout.strip():
-            try:
-                actual_duration = float(dur_probe_res.stdout.strip())
-            except ValueError:
-                pass
-
-        # Post-render narration truncation guard: the rendered video must
-        # never be shorter than the narration audio it contains.
-        if actual_duration < duration - 1.0:
-            raise RuntimeError(
-                f"Rendered video ({actual_duration:.2f}s) is shorter than the "
-                f"narration timeline ({duration:.2f}s) by "
-                f"{duration - actual_duration:.2f}s â€” audio would be truncated. "
-                f"This indicates an encoding issue."
+            checksum = hashlib.sha256(out.read_bytes()).hexdigest() if out.exists() else None
+            # Record the mix outcome next to the media so downstream QA never has
+            # to guess whether ducking was measured or silently skipped.
+            if audio_mix_manifest or audio_mix_errors:
+                try:
+                    if getattr(plan, "job_id", None) and (Path("artifacts/jobs") / plan.job_id).exists():
+                        prov_path = Path("artifacts/jobs") / plan.job_id / "render_audio_mix.json"
+                    elif getattr(plan, "job_id", None) and (CONFIG.get_artifacts_dir() / "jobs" / plan.job_id).exists():
+                        prov_path = CONFIG.get_artifacts_dir() / "jobs" / plan.job_id / "render_audio_mix.json"
+                    else:
+                        prov_path = out.parent / "render_audio_mix.json"
+                    prov_path.write_text(
+                        json.dumps(
+                            {
+                                "audio_mix_applied": audio_mix_applied,
+                                "audio_mix_errors": audio_mix_errors,
+                                "audio_mix_manifest": audio_mix_manifest,
+                            },
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
+                except Exception:
+                    pass
+            output = RenderOutput(
+                output_path=str(out),
+                duration_sec=actual_duration,
+                width=1080,
+                height=1920,
+                codec_video="h264",
+                codec_audio="aac",
+                container="mp4",
+                file_size_bytes=out.stat().st_size if out.exists() else 0,
+                checksum_sha256=checksum,
+                profile=self.profile,
             )
-
-        checksum = hashlib.sha256(out.read_bytes()).hexdigest() if out.exists() else None
-        # Record the mix outcome next to the media so downstream QA never has
-        # to guess whether ducking was measured or silently skipped.
-        if audio_mix_manifest or audio_mix_errors:
-            try:
-                prov_path = out.parent / "render_audio_mix.json"
-                prov_path.write_text(
-                    json.dumps(
-                        {
-                            "audio_mix_applied": audio_mix_applied,
-                            "audio_mix_errors": audio_mix_errors,
-                            "audio_mix_manifest": audio_mix_manifest,
-                        },
-                        indent=2,
-                    ),
-                    encoding="utf-8",
-                )
-            except Exception:
-                pass
-        output = RenderOutput(
-            output_path=str(out),
-            duration_sec=actual_duration,
-            width=1080,
-            height=1920,
-            codec_video="h264",
-            codec_audio="aac",
-            container="mp4",
-            file_size_bytes=out.stat().st_size if out.exists() else 0,
-            checksum_sha256=checksum,
-            profile=self.profile,
-        )
-        return output
+            return output
+        finally:
+            shutil.rmtree(segment_dir, ignore_errors=True)

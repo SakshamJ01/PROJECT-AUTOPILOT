@@ -11,6 +11,20 @@ import os
 
 
 def main() -> int:
+    from pathlib import Path
+    try:
+        from dotenv import load_dotenv
+        for _env_candidate in [
+            Path.cwd() / ".env",
+            Path(__file__).resolve().parent.parent.parent.parent / ".env",
+            Path(__file__).resolve().parent.parent.parent / ".env",
+        ]:
+            if _env_candidate.is_file():
+                load_dotenv(_env_candidate)
+                break
+    except Exception:
+        pass
+
     from autopilot.bridge.handlers import BridgeHandlers
     from autopilot.bridge.server import BridgeServer
     from autopilot.core.config import Config

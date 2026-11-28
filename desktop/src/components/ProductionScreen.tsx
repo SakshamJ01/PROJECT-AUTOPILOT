@@ -573,7 +573,7 @@ function StartForm({ onDone }: { onDone: () => void }) {
       if (s.includes("ollama")) return "ollama";
       if (s.includes("openrouter")) return "openrouter";
       if (s.includes("mock")) return "mock";
-      return "ollama";
+      return "gemini";
     };
 
     const runStart = () =>
@@ -589,7 +589,13 @@ function StartForm({ onDone }: { onDone: () => void }) {
         { onSuccess: () => onDone() },
       );
     if (!ensure.data?.running) {
-      ensure.mutate(undefined, { onSuccess: (res) => res.running && runStart() });
+      ensure.mutate(undefined, {
+        onSuccess: (res) => {
+          if (res.running || advanced.profile === "viral_short_vertical") {
+            runStart();
+          }
+        },
+      });
     } else {
       runStart();
     }

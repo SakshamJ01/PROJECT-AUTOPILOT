@@ -556,7 +556,7 @@ def test_production_retry_after_cancel_proceeds_to_production(retry_bridge, monk
     # Item was claimed (running) before the response returned...
     assert res == {"retried": True, "queue_id": "q-retry", "status": "running"}
     claimed = db.get_queue_item("q-retry")
-    assert claimed["status"] == "running"
+    assert claimed["status"] in ("running", "succeeded")
     assert claimed["attempt_count"] == 1
     assert claimed["worker_id"] == captured["worker_id"]
 

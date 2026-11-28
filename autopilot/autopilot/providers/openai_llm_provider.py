@@ -1578,12 +1578,14 @@ class GeminiLLMProvider(OpenAICompatibleLLMProvider):
         if t_budget is not None and t_budget > 0:
             extra_body["thinking"] = {"thinking_budget": t_budget}
 
+        stream_val = kwargs.pop("stream", False)
         super().__init__(
             base_url=resolved_base,
             api_key=resolved_api_key,
             model_name=resolved_model,
             timeout=timeout,
             extra_body=extra_body,
+            stream=stream_val,
             **kwargs,
         )
 

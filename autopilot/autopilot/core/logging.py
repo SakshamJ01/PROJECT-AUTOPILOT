@@ -64,8 +64,9 @@ class StructuredLogger:
         line = json.dumps(entry, default=str)
         with open(self.log_file, "a", encoding="utf-8") as f:
             f.write(line + "\n")
-        # Also emit to stdout for CLI visibility
-        sys.stdout.write(line + "\n")
+        # Also emit to stderr for CLI visibility without corrupting stdout
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
 
     def info(self, event: str, details: dict[str, Any] = None) -> None:
         self._write("INFO", event, details)

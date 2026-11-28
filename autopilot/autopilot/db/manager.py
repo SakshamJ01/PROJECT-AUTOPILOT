@@ -5,9 +5,10 @@ from __future__ import annotations
 import sqlite3
 import json
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Any
+from typing import Optional, Any, Generator
 
 DB_SCHEMA_VERSION = 11
 
@@ -622,13 +623,26 @@ class DBManager:
         self.db_path = Path(db_path)
         self.conn: sqlite3.Connection | None = None
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Generator[sqlite3.Connection, None, None]:
         conn = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=30.0)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA busy_timeout = 30000")
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
+
+    def close(self) -> None:
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
+            self.conn = None
 
     def init_schema(self) -> None:
         with self._connect() as conn:

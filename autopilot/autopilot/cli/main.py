@@ -1884,14 +1884,14 @@ def run_queue_list(status: str | None = None, limit: int = 50, output_json: bool
         if not items:
             print("Queue is empty.")
             return 0
-        fmt = "{:<16} {:<18} {:<12} {:<8} {:<12} {:<8} {:<20}"
+        fmt = "{:<24} {:<36} {:<12} {:<8} {:<12} {:<8} {:<20}"
         print(fmt.format("Queue ID", "Job ID", "Status", "Priority", "Stage", "Attempts", "Scheduled"))
-        print("-" * 96)
+        print("-" * 120)
         for it in items:
             sched = str(it.get("scheduled_at") or "-")
             print(fmt.format(
-                it.get("queue_id", "")[:16],
-                it.get("job_id", "")[:18],
+                it.get("queue_id", ""),
+                it.get("job_id", ""),
                 it.get("status", ""),
                 str(it.get("priority", 2)),
                 it.get("stage", ""),
