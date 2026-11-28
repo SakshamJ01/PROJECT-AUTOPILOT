@@ -560,6 +560,7 @@ function StartForm({ onDone }: { onDone: () => void }) {
   ) => {
     const normalizeVoice = (v: string) => {
       const s = v.toLowerCase();
+      if (s.includes("eleven")) return "elevenlabs";
       if (s.includes("edge")) return "edge_tts";
       if (s.includes("kokoro")) return "kokoro";
       if (s.includes("sapi") || s.includes("windows")) return "windows_sapi";
@@ -588,17 +589,7 @@ function StartForm({ onDone }: { onDone: () => void }) {
         },
         { onSuccess: () => onDone() },
       );
-    if (!ensure.data?.running) {
-      ensure.mutate(undefined, {
-        onSuccess: (res) => {
-          if (res.running || advanced.profile === "viral_short_vertical") {
-            runStart();
-          }
-        },
-      });
-    } else {
-      runStart();
-    }
+    runStart();
   };
 
   return (
@@ -609,7 +600,7 @@ function StartForm({ onDone }: { onDone: () => void }) {
         <ErrorBanner
           error={mutation.error}
           title="Failed to start production"
-          onRetry={() => {}}
+          onRetry={() => { }}
           retryLabel="Retry Production"
         />
       ) : null}

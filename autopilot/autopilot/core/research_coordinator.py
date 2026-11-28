@@ -15,6 +15,7 @@ from autopilot.core.contracts import (
     ResearchBundle,
 )
 from autopilot.providers.wikipedia_provider import WikipediaProvider
+from autopilot.providers.live_news_provider import LiveNewsProvider
 from autopilot.providers.mock_search import MockSearchProvider
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class ResearchCoordinator:
         wikipedia_provider: Optional[WikipediaProvider] = None,
         crawl4ai_provider: Optional[Any] = None,
         mock_provider: Optional[MockSearchProvider] = None,
+        live_news_provider: Optional[LiveNewsProvider] = None,
     ):
         self.wiki = wikipedia_provider or WikipediaProvider()
         # Crawl4AI is NEVER constructed eagerly. It is resolved lazily (and
@@ -61,6 +63,7 @@ class ResearchCoordinator:
         self._crawl4ai = crawl4ai_provider
         self._crawl4ai_attempted = crawl4ai_provider is not None
         self.mock = mock_provider or MockSearchProvider()
+        self.live_news = live_news_provider or LiveNewsProvider()
 
     def _get_crawl4ai(self) -> Optional[Any]:
         """Lazily resolve the Crawl4AI provider through the guarded factory.
@@ -122,21 +125,32 @@ class ResearchCoordinator:
                 raw_candidates.append(page_rec)
         elif strategy == "crawl4ai_only":
             raw_candidates.extend(self._search_crawl4ai(topic, max_results=max_results))
+        elif strategy == "live_news":
+            raw_candidates.extend(self._search_live_news(topic, max_results=max_results))
         elif strategy == "combined":
-            # Tier-1: Wikipedia
-            raw_candidates.extend(self._search_wikipedia(topic, max_results=max_results))
-            # Tier-2: Crawl4AI (lazy + guarded)
-            raw_candidates.extend(self._search_crawl4ai(topic, max_results=max_results))
+            # Interleave latest news/discoveries with Wikipedia background so scripts
+            # capture breaking developments AND foundational facts.
+            news_results = self._search_live_news(topic, max_results=max(2, max_results // 2 + 1))
+            wiki_results = self._search_wikipedia(topic, max_results=max_results)
+            for idx in range(max(len(news_results), len(wiki_results))):
+                if idx < len(news_results):
+                    raw_candidates.append(news_results[idx])
+                if idx < len(wiki_results):
+                    raw_candidates.append(wiki_results[idx])
+            if len(raw_candidates) < max_results:
+                raw_candidates.extend(self._search_crawl4ai(topic, max_results=max_results))
         elif strategy == "mock":
             if allow_mock:
                 raw_candidates.extend(self._search_mock(topic, max_results=max_results))
         else:  # wikipedia_first
             chosen_strategy = "wikipedia_first"
             wiki_results = self._search_wikipedia(topic, max_results=max_results)
-            raw_candidates.extend(wiki_results)
-            # If Wikipedia yielded sparse results (< 2), augment with Crawl4AI
-            if len(wiki_results) < 2:
-                crawl_results = self._search_crawl4ai(topic, max_results=max_results - len(wiki_results))
+            news_results = self._search_live_news(topic, max_results=max(1, max_results // 2))
+            raw_candidates.extend(wiki_results[:max(1, max_results - len(news_results))])
+            raw_candidates.extend(news_results)
+            # If still sparse (< 2), augment with Crawl4AI
+            if len(raw_candidates) < 2:
+                crawl_results = self._search_crawl4ai(topic, max_results=max_results - len(raw_candidates))
                 raw_candidates.extend(crawl_results)
 
         total_evaluated = len(raw_candidates)
@@ -200,6 +214,14 @@ class ResearchCoordinator:
             deduped.append(rec)
 
         return deduped
+
+    def _search_live_news(self, topic: str, max_results: int = 3) -> List[ResearchEvidenceRecord]:
+        """Fetch latest news and recent discoveries for a topic."""
+        try:
+            return self.live_news.search(topic, max_results=max_results)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Live news search failed for topic '{topic}': {exc}")
+            return []
 
     def _search_wikipedia(self, topic: str, max_results: int = 5) -> List[ResearchEvidenceRecord]:
         """Wrapper to fetch from WikipediaProvider and convert to ResearchEvidenceRecord."""

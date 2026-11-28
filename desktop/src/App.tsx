@@ -89,59 +89,82 @@ export default function App() {
   const reachable = !disconnected && !isError && engineStatus?.running !== false;
 
   return (
-    <div className="app">
-      <header className="app-header">
-        <div className="brand">
-          <span className="brand-icon" aria-hidden="true">⚡</span>
-          <span className="brand-text">Autopilot Desktop</span>
-          <span className="brand-badge-pro" aria-hidden="true">STUDIO PRO</span>
-        </div>
-        <nav className="nav">
-          {PAGES.map((p) => (
-            <button
-              key={p.id}
-              className={page === p.id ? "nav-item active" : "nav-item"}
-              onClick={() => setPage(p.id)}
-              aria-label={p.label}
-            >
-              <span className="nav-icon" aria-hidden="true">{PAGE_ICONS[p.id]}</span>
-              {p.label}
-            </button>
-          ))}
-        </nav>
-        <div className="header-status-group">
-          <StatusBadge
-            label={reachable ? "engine online" : "engine offline"}
-            tone={reachable ? "ok" : "bad"}
-          />
-          {/* Autonomy publish status badge — backend-derived display */}
-          <StatusBadge
-            label={
-              autonomyPublishOn
-                ? "AUTONOMOUS PUBLISHING: ON"
-                : "AUTONOMOUS PUBLISHING: OFF"
-            }
-            tone={autonomyPublishOn ? "warn" : "ok"}
-          />
-        </div>
-      </header>
-      <main className="app-main">
-        {!reachable ? (
-          <div className="banner banner-bad">
-            ⚠️ Backend engine process is not responding or has stopped. Ensure Python 3.10+ is available and restart the application.
+    <div className="app studio-shell">
+      <aside className="studio-sidebar">
+        <div className="studio-sidebar-top">
+          <div className="brand">
+            <span className="brand-icon-box" aria-hidden="true">⚡</span>
+            <span className="brand-text">AUTOPILOT</span>
           </div>
-        ) : null}
-        {page === "dashboard" ? <Dashboard /> : null}
-        {page === "queue" ? <QueueScreen /> : null}
-        {page === "production" ? <ProductionScreen /> : null}
-        {page === "autopilot" ? <AutopilotScreen /> : null}
-        {page === "scheduler" ? <SchedulerScreen /> : null}
-        {page === "publishing" ? <PublishingScreen /> : null}
-        {page === "analytics" ? <AnalyticsScreen /> : null}
-        {page === "strategy" ? <StrategyScreen /> : null}
-        {SETTINGS_SECTIONS.has(page) ? <SettingsScreen /> : null}
-        {page === "system" ? <SystemPanel /> : null}
-      </main>
+
+          <div className={reachable ? "engine-pill engine-pill-ok" : "engine-pill engine-pill-bad"}>
+            <span className={reachable ? "engine-dot ok" : "engine-dot bad"} aria-hidden="true" />
+            <span className="engine-pill-text">
+              {reachable ? "Engine Ready • FFmpeg + Gemini" : "Engine Offline"}
+            </span>
+          </div>
+
+          <nav className="nav studio-nav" aria-label="Primary">
+            {PAGES.map((p) => (
+              <button
+                key={p.id}
+                className={page === p.id ? "nav-item active" : "nav-item"}
+                onClick={() => setPage(p.id)}
+                aria-label={p.label}
+              >
+                <span className="nav-icon" aria-hidden="true">{PAGE_ICONS[p.id]}</span>
+                <span className="nav-label">{p.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="studio-sidebar-footer">
+          <div className="header-status-group">
+            <StatusBadge
+              label={reachable ? "engine online" : "engine offline"}
+              tone={reachable ? "ok" : "bad"}
+            />
+            {/* Autonomy publish status badge — backend-derived display */}
+            <StatusBadge
+              label={
+                autonomyPublishOn
+                  ? "AUTONOMOUS PUBLISHING: ON"
+                  : "AUTONOMOUS PUBLISHING: OFF"
+              }
+              tone={autonomyPublishOn ? "warn" : "ok"}
+            />
+          </div>
+          <div className="telemetry-row">
+            <span className="telemetry-key">Render Path</span>
+            <span className="telemetry-val ok">FFmpeg • Native</span>
+          </div>
+          <div className="telemetry-row">
+            <span className="telemetry-key">YT Default</span>
+            <span className="telemetry-val">Private Gate</span>
+          </div>
+        </div>
+      </aside>
+
+      <div className="studio-workspace">
+        <main className="app-main">
+          {!reachable ? (
+            <div className="banner banner-bad">
+              ⚠️ Backend engine process is not responding or has stopped. Ensure Python 3.10+ is available and restart the application.
+            </div>
+          ) : null}
+          {page === "dashboard" ? <Dashboard /> : null}
+          {page === "queue" ? <QueueScreen /> : null}
+          {page === "production" ? <ProductionScreen /> : null}
+          {page === "autopilot" ? <AutopilotScreen /> : null}
+          {page === "scheduler" ? <SchedulerScreen /> : null}
+          {page === "publishing" ? <PublishingScreen /> : null}
+          {page === "analytics" ? <AnalyticsScreen /> : null}
+          {page === "strategy" ? <StrategyScreen /> : null}
+          {SETTINGS_SECTIONS.has(page) ? <SettingsScreen /> : null}
+          {page === "system" ? <SystemPanel /> : null}
+        </main>
+      </div>
       <JobDrawer />
       <NotificationCenter />
     </div>

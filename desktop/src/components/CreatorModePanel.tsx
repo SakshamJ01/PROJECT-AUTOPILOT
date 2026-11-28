@@ -26,9 +26,9 @@ export const TOPIC_INSPIRATIONS = [
   '🧠 3 Mind-Bending Space Paradoxes',
 ] as const;
 
-const VOICE_OPTIONS = ['kokoro-local (Neural 160 WPM)', 'edge-tts (default)', 'windows-sapi', 'mock'] as const;
+const VOICE_OPTIONS = ['elevenlabs-neural', 'kokoro-local (Neural 160 WPM)', 'edge-tts (default)', 'windows-sapi', 'mock'] as const;
 const VISUAL_STYLE_OPTIONS = ['cinematic (Real HD Video)', 'auto', 'documentary', 'minimal', 'vibrant'] as const;
-const BGM_TONE_OPTIONS = ['cinematic-ambient', 'lo-fi', 'upbeat', 'dramatic', 'none'] as const;
+const BGM_TONE_OPTIONS = ['cinematic-dark', 'tech-cyber', 'upbeat-viral', 'mystery-suspense', 'documentary-warm', 'none'] as const;
 const POLICY_OPTIONS = ['quality_first', 'cheap_first', 'local_only', 'ollama', 'mock'] as const;
 const PROFILE_OPTIONS = ['short_vertical', 'viral_short_vertical', 'long_form', 'podcast'] as const;
 const LLM_OPTIONS = ['gemini-flash', 'openrouter', 'ollama-local', 'mock'] as const;

@@ -31,8 +31,8 @@ MAX_SCENE_SPEECH_WORDS = int(PACING_MAX_SCENE_SECONDS * TTS_WORDS_PER_SECOND)
 MIN_SCENE_SPEECH_WORDS = 5
 # Scene count the prompt asks for. The advertised duration/word totals are
 # derived from these so the prompt cannot drift from the pacing budget.
-MIN_SCENES = 7
-MAX_SCENES = 8
+MIN_SCENES = 10
+MAX_SCENES = 12
 
 
 class PacingBudgetError(ValueError):
@@ -327,15 +327,15 @@ def _build_prompts_and_evidence(
         f"- Editorial Tone: {channel_tone}\n"
         f"- Hook Style: {channel_hook_style}\n"
         f"- Visual Motif: {channel_visual_motif}\n"
-        "EDITORIAL QUALITY RULES:\n"
-        f"1. DURATION: Generate {MIN_SCENES} to {MAX_SCENES} useful scenes so total video narration targets "
+        "EDITORIAL QUALITY RULES (HIGH-RETENTION VIRAL SHORTS):\n"
+        f"1. DURATION: Generate {MIN_SCENES} to {MAX_SCENES} high-impact scenes so total video narration targets "
         f"{round(MIN_SCENES * MAX_SCENE_SPEECH_WORDS / TTS_WORDS_PER_SECOND)}-"
         f"{round(MAX_SCENES * MAX_SCENE_SPEECH_WORDS / TTS_WORDS_PER_SECOND)} seconds of natural speech "
         f"(approx {MIN_SCENES * MAX_SCENE_SPEECH_WORDS} to {MAX_SCENES * MAX_SCENE_SPEECH_WORDS} spoken words "
         f"total across all scenes).\n"
-        "2. STRUCTURE: Script MUST follow the progression: HOOK (Scene 1) -> EXPLANATION / FACTS (Middle Scenes) -> INTENTIONAL PAYOFF / ENDING (Final Scene).\n"
-        "3. INTENTIONAL ENDING: The final scene MUST be an intentional conclusion (payoff returning to hook, strongest final fact, seamless loop back, or payoff statement). NEVER end abruptly or use generic filler like 'thanks for watching'.\n"
-        f"4. SCENE NARRATION: Punchy, conversational, spoken English. Between {MIN_SCENE_SPEECH_WORDS} and {MAX_SCENE_SPEECH_WORDS} words per scene. Below {MIN_SCENE_SPEECH_WORDS} is too thin to convey a fact. One clear idea per scene. Every middle scene MUST deliver one concrete fact, number, date, or causal claim grounded in the evidence. Do NOT write filler scenes that only restate the topic or the hook. Every scene narration must advance the viewers understanding of the topic; if it could apply to any other subject, rewrite it. Do NOT write generic filler like As you can see, Lets dive in, But wait theres more, or generic topic restatements. HARD LIMIT: never exceed {MAX_SCENE_SPEECH_WORDS} words in a scene (measured Edge TTS delivery is ~{TTS_WORDS_PER_SECOND} words/sec, and Creative QA hard-blocks any scene whose speech exceeds {PACING_MAX_SCENE_SECONDS}s). If you write {MAX_SCENE_SPEECH_WORDS + 1}+ words, the script WILL BE REJECTED. Count your words.\n"
+        "2. VIRAL STRUCTURE: Scene 1 = PATTERN-INTERRUPT HOOK (jarring contrast, urgent stake, or shocking recent discovery — NEVER a textbook definition or 'Did you know') -> Middle Scenes = RAPID ESCALATION (each line raises the stakes with a sharper number, date, or twist) -> Final Scene = PUNCHY PAYOFF / SEAMLESS LOOP BACK TO SCENE 1.\n"
+        "3. INTENTIONAL ENDING: The final scene MUST deliver a chilling, mind-bending, or decisive payoff (or loop directly into Scene 1). NEVER end abruptly or say 'thanks for watching'.\n"
+        f"4. SCENE NARRATION: Intense, punchy, spoken English built for short-form retention. Between {MIN_SCENE_SPEECH_WORDS} and {MAX_SCENE_SPEECH_WORDS} words per scene. Every scene MUST deliver a concrete fact, number, recent breakthrough, or causal twist grounded in the evidence. Never write textbook summaries or filler ('Let's dive in', 'As you can see'). HARD LIMIT: never exceed {MAX_SCENE_SPEECH_WORDS} words in a scene (Creative QA hard-blocks any scene exceeding {PACING_MAX_SCENE_SECONDS}s). Count your words.\n"
         "COMPLIANT NARRATION EXAMPLE (imitate this density exactly — a complete 8-scene narrative, each scene 5-7 words):\n"
         "Topic: 'Why is Venus hiding behind clouds' ->\n"
         "  scene-01 (hook): \"Venus spins backwards compared to Earth.\" (6 words)\n"

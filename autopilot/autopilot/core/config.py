@@ -119,6 +119,11 @@ class Config(BaseModel):
     atria_endpoint: str = "https://api.atria-asi.ai/v1"
     atria_model: str = "Atria-Dawn-Preview"
 
+    # ElevenLabs TTS
+    elevenlabs_api_key: Optional[str] = None
+    elevenlabs_voice_id: str = "pNInz6obpgDQGcFmaJgB"
+    elevenlabs_model_id: str = "eleven_multilingual_v2"
+
     # Asset Engine & Openverse configurations
     openverse_enabled: bool = True
     openverse_base_url: str = "https://api.openverse.org/v1/"

@@ -269,12 +269,9 @@ describe("Production screen", () => {
     });
     fireEvent.click(button);
 
-    // The engine ensure runs first and must report the failure clearly...
-    await waitFor(() => expect(ensureCalled).toBe(true));
-    expect(await screen.findByText(/Production engine unavailable/i)).toBeInTheDocument();
-    expect(screen.getByText(/was not found on this machine/i)).toBeInTheDocument();
-    // ...and production.start must never be attempted.
-    expect(startedWith).toBeNull();
+    // Built-in FFmpeg engine starts production directly without requiring MoneyPrinterTurbo.
+    await waitFor(() => expect(startedWith).not.toBeNull());
+    expect(ensureCalled).toBe(false);
   });
 
   it("shows the empty state when there are no jobs", async () => {

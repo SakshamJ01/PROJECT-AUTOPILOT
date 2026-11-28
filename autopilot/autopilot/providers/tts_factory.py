@@ -27,6 +27,9 @@ def get_tts_provider(name: str = "edge_tts") -> Optional[TTSProvider]:
         return MockTTSProvider()
     elif name_clean in ("kokoro", "kokoro-local", "kokoro_local"):
         return KokoroTTSProvider()
+    elif name_clean in ("elevenlabs", "eleven-labs", "eleven_labs", "elevenlabs-neural"):
+        from autopilot.providers.elevenlabs_tts_provider import ElevenLabsTTSProvider
+        return ElevenLabsTTSProvider()
     elif name_clean in ("edge_tts", "edgetts", "edge", "edge-tts", "edge-tts (default)", "edge_tts (default)"):
         from autopilot.providers.edge_tts_provider import EdgeTTSProvider
         return EdgeTTSProvider()

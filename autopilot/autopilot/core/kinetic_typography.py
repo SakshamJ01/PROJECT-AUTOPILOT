@@ -52,16 +52,16 @@ TYPOGRAPHY_PRESETS: Dict[str, TypographyPreset] = {
         name="hormozi_yellow_pop",
         font_name="Montserrat-Black",
         fallback_fonts=["Arial Black", "Segoe UI Black", "DejaVu Sans Bold"],
-        font_size=58,
+        font_size=76,
         primary_color_ass="&H00FFFFFF",
         primary_color_hex="#FFFFFF",
         emphasis_color_ass="&H0000E6FF",  # Vibrant Yellow
         emphasis_color_hex="#FFE600",
         outline_color_ass="&H00000000",
-        outline_width=5,
+        outline_width=6,
         shadow_depth=3,
-        emphasis_scale=1.08,
-        pop_duration_ms=90,
+        emphasis_scale=1.12,
+        pop_duration_ms=75,
     ),
     "neon_green_impact": TypographyPreset(
         name="neon_green_impact",
@@ -171,8 +171,8 @@ class KineticTypographyEngine:
     def segment_words_into_phrases(
         self,
         word_timestamps: List[Any],
-        min_words: int = 2,
-        max_words: int = 4,
+        min_words: int = 1,
+        max_words: int = 3,
         emphasis_keywords: Optional[List[str]] = None,
     ) -> List[CaptionPhrase]:
         """Segment raw word timestamps into 2-5 word high-impact phrase units.
@@ -349,30 +349,59 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             return f"{h:d}:{m:02d}:{s:02d}.{cs:02d}"
 
         for p in phrases:
-            start_str = _to_ass_time(p.start_sec)
-            end_str = _to_ass_time(p.end_sec)
+            p_words = list(p.words or [])
+            if not p_words or not animated:
+                start_str = _to_ass_time(p.start_sec)
+                end_str = _to_ass_time(p.end_sec)
+                formatted_tokens = []
+                for w in p_words:
+                    clean_w = re.sub(r"[^\w]", "", w.word).lower()
+                    clean_raw = w.word.strip().upper()
+                    is_emph = any(clean_w == re.sub(r"[^\w]", "", ew).lower() for ew in p.emphasis_words)
+                    if is_emph:
+                        formatted_tokens.append(f"{{\\c{preset.emphasis_color_ass}}}{clean_raw}{{\\r}}")
+                    else:
+                        formatted_tokens.append(clean_raw)
+                text_line = " ".join(formatted_tokens) or p.phrase_text.strip().upper()
+                events.append(f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{{\\an5\\pos({x_pos},{y_pos})}}{text_line}")
+                continue
 
-            formatted_tokens = []
-            for w in p.words:
-                clean_w = re.sub(r"[^\w]", "", w.word).lower()
-                clean_raw = w.word.strip().upper()
-                is_emph = any(clean_w == re.sub(r"[^\w]", "", ew).lower() for ew in p.emphasis_words)
-
-                if is_emph and animated:
-                    # Animated pop scale (108%) with vibrant yellow/green color
-                    scale_pct = int(preset.emphasis_scale * 100)
-                    pop_ms = preset.pop_duration_ms
-                    tag = f"{{\\c{preset.emphasis_color_ass}\\t(0,{pop_ms},\\fscx{scale_pct}\\fscy{scale_pct})\\t({pop_ms},{pop_ms*2},\\fscx100\\fscy100)}}{clean_raw}{{\\r}}"
-                elif is_emph and not animated:
-                    tag = f"{{\\c{preset.emphasis_color_ass}}}{clean_raw}{{\\r}}"
+            # Reworked Active-Word Step Highlighting:
+            # Emit one non-overlapping Dialogue slice per spoken word so the currently
+            # spoken word pops in vibrant yellow/neon right in sync with Whisper timestamps.
+            scale_pct = int(preset.emphasis_scale * 100)
+            pop_ms = preset.pop_duration_ms
+            for idx_w, active_w in enumerate(p_words):
+                slice_start = p.start_sec if idx_w == 0 else max(p.start_sec, active_w.start)
+                if idx_w < len(p_words) - 1:
+                    next_start = max(slice_start + 0.04, p_words[idx_w + 1].start)
+                    slice_end = min(p.end_sec, next_start)
                 else:
-                    tag = clean_raw
-                formatted_tokens.append(tag)
+                    slice_end = max(slice_start + 0.05, p.end_sec)
 
-            text_line = " ".join(formatted_tokens)
-            # Alignment=2 is bottom-center, with explicit position override
-            event_line = f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{{\\an5\\pos({x_pos},{y_pos})}}{text_line}"
-            events.append(event_line)
+                formatted_tokens = []
+                for j_w, w in enumerate(p_words):
+                    clean_w = re.sub(r"[^\w]", "", w.word).lower()
+                    clean_raw = w.word.strip().upper()
+                    is_emph = any(clean_w == re.sub(r"[^\w]", "", ew).lower() for ew in p.emphasis_words)
+                    if j_w == idx_w:
+                        active_col = preset.secondary_emphasis_color_ass if is_emph else preset.emphasis_color_ass
+                        tag = (
+                            f"{{\\c{active_col}"
+                            f"\\t(0,{pop_ms},\\fscx{scale_pct}\\fscy{scale_pct})"
+                            f"\\t({pop_ms},{pop_ms * 2},\\fscx100\\fscy100)}}"
+                            f"{clean_raw}{{\\r}}"
+                        )
+                    elif is_emph:
+                        tag = f"{{\\c{preset.emphasis_color_ass}}}{clean_raw}{{\\r}}"
+                    else:
+                        tag = clean_raw
+                    formatted_tokens.append(tag)
+
+                text_line = " ".join(formatted_tokens)
+                events.append(
+                    f"Dialogue: 0,{_to_ass_time(slice_start)},{_to_ass_time(slice_end)},Default,,0,0,0,,{{\\an5\\pos({x_pos},{y_pos})}}{text_line}"
+                )
 
         return header + "\n".join(events) + "\n"
 

@@ -120,33 +120,52 @@ def generate_sfx_sample(sfx_type: str, cache_dir: Path) -> Path:
     if target.exists() and target.stat().st_size > 100:
         return target
 
-    if "whoosh" in clean_name:
-        # Fast frequency-swept whoosh (0.35s)
+    if "riser" in clean_name:
+        # Tension riser sweep (0.85s) for hook/reveal build-up
+        def riser_gen(t: float, dur: float) -> float:
+            prog = t / dur
+            env = (prog ** 1.8) * min(1.0, (dur - t) / 0.05)
+            freq = 140.0 + 980.0 * (prog ** 2.2)
+            shimmer = math.sin(2.0 * math.pi * (freq * 1.5) * t) * 0.3
+            noise = ((math.sin(t * 9876.5) * 43758.5453) % 1.0 - 0.5) * 0.25
+            return math.tanh((math.sin(2.0 * math.pi * freq * t) * 0.6 + shimmer + noise) * env * 0.65)
+
+        return synthesize_procedural_wav(target, duration_sec=0.85, generator_func=riser_gen)
+
+    elif "whoosh" in clean_name:
+        # Smooth air-sweep transition whoosh (0.38s)
         def whoosh_gen(t: float, dur: float) -> float:
-            env = math.sin(math.pi * (t / dur)) ** 2
-            freq = 180.0 + 600.0 * (1.0 - t / dur)
-            noise = (math.sin(t * 1234.5) * 43758.5453) % 1.0 - 0.5
-            return (math.sin(2.0 * math.pi * freq * t) * 0.4 + noise * 0.6) * env * 0.45
+            prog = t / dur
+            env = math.sin(math.pi * prog) ** 1.6
+            freq = 160.0 + 480.0 * math.sin(math.pi * prog)
+            air = math.sin(2.0 * math.pi * freq * t) * 0.45 + math.sin(2.0 * math.pi * (freq * 1.98) * t) * 0.2
+            noise = ((math.sin(t * 2345.6) * 19283.47) % 1.0 - 0.5) * 0.35
+            return math.tanh((air + noise) * env * 0.48)
 
-        return synthesize_procedural_wav(target, duration_sec=0.35, generator_func=whoosh_gen)
+        return synthesize_procedural_wav(target, duration_sec=0.38, generator_func=whoosh_gen)
 
-    elif "bass" in clean_name or "impact" in clean_name:
-        # Punchy sub-bass drop / impact (0.5s)
+    elif "bass" in clean_name or "impact" in clean_name or "boom" in clean_name:
+        # Punchy 808-style sub-bass drop + transient thump (0.55s)
         def bass_gen(t: float, dur: float) -> float:
-            env = math.exp(-6.0 * (t / dur))
-            freq = max(40.0, 110.0 * math.exp(-8.0 * (t / dur)))
-            return math.sin(2.0 * math.pi * freq * t) * env * 0.65
+            prog = t / dur
+            env = math.exp(-5.5 * prog)
+            transient = math.exp(-45.0 * prog) * math.sin(2.0 * math.pi * 240.0 * t) * 0.4
+            freq = max(38.0, 125.0 * math.exp(-9.0 * prog))
+            sub = math.sin(2.0 * math.pi * freq * t) + 0.25 * math.sin(4.0 * math.pi * freq * t)
+            return math.tanh((sub * env + transient) * 0.72)
 
-        return synthesize_procedural_wav(target, duration_sec=0.50, generator_func=bass_gen)
+        return synthesize_procedural_wav(target, duration_sec=0.55, generator_func=bass_gen)
 
     elif "pop" in clean_name or "click" in clean_name:
-        # Subtle digital pop (0.12s)
+        # Crisp resonant UI / marimba pop (0.11s)
         def pop_gen(t: float, dur: float) -> float:
-            env = math.exp(-25.0 * (t / dur))
-            freq = 650.0 + 400.0 * math.exp(-15.0 * (t / dur))
-            return math.sin(2.0 * math.pi * freq * t) * env * 0.35
+            prog = t / dur
+            env = math.exp(-22.0 * prog)
+            freq = 580.0 + 360.0 * math.exp(-18.0 * prog)
+            body = math.sin(2.0 * math.pi * freq * t) + 0.3 * math.sin(2.0 * math.pi * (freq * 2.0) * t)
+            return math.tanh(body * env * 0.38)
 
-        return synthesize_procedural_wav(target, duration_sec=0.12, generator_func=pop_gen)
+        return synthesize_procedural_wav(target, duration_sec=0.11, generator_func=pop_gen)
 
     elif "camera" in clean_name or "shutter" in clean_name:
         # Mechanical camera shutter click (0.25s)
@@ -221,6 +240,43 @@ BGM_MOODS: Dict[str, Dict[str, Any]] = {
         "cycle_sec": 12.0,
         "pulse_hz": 0.5,
         "gain": 0.34,
+        "arp_hz": 1.0,
+    },
+    # 5 Overhauled Creator Studio Profiles:
+    "cinematic-dark": {
+        "chords": [(65.41, 98.00, 130.81), (58.27, 87.31, 116.54), (55.00, 82.41, 110.00), (61.74, 92.50, 123.47)],
+        "cycle_sec": 8.0,
+        "pulse_hz": 1.0,
+        "gain": 0.36,
+        "arp_hz": 2.0,
+    },
+    "tech-cyber": {
+        "chords": [(110.00, 164.81, 220.00), (98.00, 146.83, 196.00), (130.81, 196.00, 261.63), (82.41, 123.47, 164.81)],
+        "cycle_sec": 6.0,
+        "pulse_hz": 2.5,
+        "gain": 0.34,
+        "arp_hz": 4.0,
+    },
+    "upbeat-viral": {
+        "chords": [(130.81, 196.00, 261.63), (174.61, 220.00, 261.63), (196.00, 246.94, 293.66), (146.83, 220.00, 293.66)],
+        "cycle_sec": 5.0,
+        "pulse_hz": 2.2,
+        "gain": 0.34,
+        "arp_hz": 3.5,
+    },
+    "mystery-suspense": {
+        "chords": [(73.42, 110.00, 146.83), (65.41, 98.00, 130.81), (58.27, 87.31, 116.54), (55.00, 82.41, 110.00)],
+        "cycle_sec": 10.0,
+        "pulse_hz": 0.8,
+        "gain": 0.35,
+        "arp_hz": 1.5,
+    },
+    "documentary-warm": {
+        "chords": [(130.81, 196.00, 261.63), (110.00, 164.81, 220.00), (87.31, 130.81, 174.61), (98.00, 146.83, 196.00)],
+        "cycle_sec": 9.0,
+        "pulse_hz": 1.2,
+        "gain": 0.33,
+        "arp_hz": 1.5,
     },
 }
 
@@ -286,20 +342,22 @@ def generate_ambient_bgm_track(
     chords = spec["chords"]
     cycle_sec = float(spec["cycle_sec"])
     pulse_hz = float(spec["pulse_hz"])
+    arp_hz = float(spec.get("arp_hz", pulse_hz * 1.5))
     gain = float(spec["gain"])
 
-    # Warm chord progression pad with a gentle mood-specific pulse.
+    # Multi-layered smooth atmospheric pad (detuned chorus + warm sub-bass swell, no repetitive knocking).
     def bgm_gen(t: float, dur: float) -> float:
         cycle = (t % cycle_sec) / cycle_sec
         f1, f2, f3 = chords[min(int(cycle * len(chords)), len(chords) - 1)]
 
-        pulse = 0.85 + 0.15 * math.sin(2.0 * math.pi * pulse_hz * t)
-        v1 = math.sin(2.0 * math.pi * f1 * t) * 0.45
-        v2 = math.sin(2.0 * math.pi * f2 * t) * 0.35
-        v3 = math.sin(2.0 * math.pi * f3 * t) * 0.20
+        # Smooth slow breathing swell instead of sharp periodic knocks
+        pulse = 0.88 + 0.12 * math.sin(2.0 * math.pi * (pulse_hz * 0.35) * t)
+        sub_bass = math.sin(2.0 * math.pi * (f1 * 0.5) * t) * 0.30
+        pad_l = math.sin(2.0 * math.pi * (f1 * 0.997) * t) * 0.26 + math.sin(2.0 * math.pi * (f2 * 1.002) * t) * 0.22
+        pad_r = math.sin(2.0 * math.pi * (f1 * 1.003) * t) * 0.26 + math.sin(2.0 * math.pi * (f3 * 0.998) * t) * 0.18
         # Gentle fade in / out at boundaries
-        fade = min(1.0, t / 1.0) * min(1.0, (dur - t) / 1.0)
-        return (v1 + v2 + v3) * pulse * fade * gain
+        fade = min(1.0, t / 1.2) * min(1.0, (dur - t) / 1.2)
+        return math.tanh((sub_bass + pad_l + pad_r) * pulse * fade * gain)
 
     return synthesize_procedural_wav(output_path, duration_sec=max(5.0, duration_sec), generator_func=bgm_gen)
 

@@ -96,12 +96,15 @@ def get_asset_provider(name: str = "local") -> AssetProvider:
     elif name_clean == "wikimedia_commons":
         from autopilot.providers.wikimedia_commons_provider import WikimediaCommonsAssetProvider
         return WikimediaCommonsAssetProvider()
+    elif name_clean == "web_image":
+        from autopilot.providers.web_image_provider import WebImageAssetProvider
+        return WebImageAssetProvider()
     elif name_clean == "infographics":
         return InfographicsAssetProvider()
     elif name_clean == "local":
         return LocalAssetProvider()
     else:
-        raise ValueError(f"Unknown asset provider: '{name}'. Available: 'local', 'openverse', 'pexels', 'pixabay', 'archive_org', 'wikimedia_commons', 'infographics'")
+        raise ValueError(f"Unknown asset provider: '{name}'. Available: 'local', 'openverse', 'pexels', 'pixabay', 'archive_org', 'wikimedia_commons', 'web_image', 'infographics'")
 
 
 def build_asset_cascade(primary_name: str = "pexels", allow_fallback: bool = True) -> List[AssetProvider]:
@@ -116,7 +119,7 @@ def build_asset_cascade(primary_name: str = "pexels", allow_fallback: bool = Tru
     """
     if not allow_fallback:
         return []
-    order = [p.strip().lower() for p in str(getattr(CONFIG, "asset_provider_cascade", "pexels,pixabay,openverse,infographics")).split(",") if p.strip()]
+    order = [p.strip().lower() for p in str(getattr(CONFIG, "asset_provider_cascade", "pexels,pixabay,web_image,openverse,wikimedia_commons,infographics")).split(",") if p.strip()]
     # Ensure primary is first
     primary = (primary_name or "pexels").strip().lower()
     if primary in order:
@@ -336,7 +339,7 @@ def process_scene_assets(
 
     cache = AssetCache(cache_dir=cfg.get_asset_cache_dir())
 
-    for scene in script.scenes:
+    for scene_idx, scene in enumerate(script.scenes):
         report.total_requests += 1
 
         # Derive visual subject query specific to this scene
@@ -408,8 +411,27 @@ def process_scene_assets(
         scene_success = False
         scene_errors = []
 
-        # Iterate over provider cascade: primary provider first, then fallbacks
-        for provider_idx, active_prov in enumerate([primary_provider] + fallback_providers):
+        # Hybrid Video + Static Image Strategy:
+        # Alternate video-first (even scenes, starting with Hook) and high-res
+        # image-first (odd scenes, rendered with smooth Ken Burns zoom/pan) when
+        # multi-provider fallback is enabled, keeping safety nets last.
+        ordered_providers: List[AssetProvider] = []
+        seen_pnames: set[str] = set()
+        for p in [primary_provider] + fallback_providers:
+            if p.provider_name not in seen_pnames:
+                seen_pnames.add(p.provider_name)
+                ordered_providers.append(p)
+
+        if allow_fallback and scene_idx % 2 == 1:
+            _image_first = {"web_image", "openverse", "wikimedia_commons"}
+            _safety_nets = {"infographics", "local"}
+            img_provs = [p for p in ordered_providers if p.provider_name in _image_first]
+            vid_provs = [p for p in ordered_providers if p.provider_name not in _image_first and p.provider_name not in _safety_nets]
+            net_provs = [p for p in ordered_providers if p.provider_name in _safety_nets]
+            ordered_providers = img_provs + vid_provs + net_provs
+
+        # Iterate over provider cascade
+        for provider_idx, active_prov in enumerate(ordered_providers):
             if scene_success:
                 break
 
